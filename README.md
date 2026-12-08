@@ -66,8 +66,38 @@ Useful extras:
 | `--master N` | fixed sampling seed (reproducible runs, for testing) |
 | `--repeat` | allow the same word twice in one phrase |
 | `--distinct` | require 12 different words (the default) |
+| `--type TYPE` | only derive one wallet type: `any`, `standard`, `segwit`, `2fa`, `2fa_segwit` |
 
 Leave it running overnight: `Ctrl-C` in the morning prints the totals, restart to continue.
+
+### Wallet type: the 1-in-241 filter
+
+Electrum stores no checksum in a seed. Instead it hashes the phrase with a fixed key and demands the
+digest start with a tag that names the wallet type:
+
+| digest starts with | wallet type | chance |
+|---|---|---|
+| `01` | standard | 1 in 256 |
+| `100` | segwit | 1 in 4096 |
+| `101` | 2FA (TrustedCoin) | 1 in 4096 |
+| `102` | 2FA segwit | 1 in 4096 |
+
+1/256 + 1/4096 = 17/4096, which is the 1-in-241 discussed below. Every other phrase is not a seed at
+all, so a one-microsecond hash rules it out before the 0.4 ms derivation.
+
+If you know which wallet the seed came from, say so and the screen stops deriving the other types:
+
+```bash
+./seedhunt-cpu --type segwit     # 1 phrase in 4096 survives, and every one is a segwit seed
+./seedhunt-cpu --type any        # default: standard or segwit
+```
+
+`--type segwit` measured here at **1.45 M phrases/s against 0.50 M/s for `--type any`** — 2.9x more
+segwit seeds tested per second, because the expensive derivation stops being the bottleneck. The
+default `any` covers standard and segwit seeds; the two 2FA types need the TrustedCoin service, so
+puzzle wallets rarely use them.
+
+`--verify "twelve words"` now prints the type of any phrase, so you can check a suspected seed.
 
 ### Repeated words: on or off
 

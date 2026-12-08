@@ -460,11 +460,34 @@ static void normalize(const char *in, char *out, size_t outsz) {
     out[o] = 0;
 }
 
-static int electrum_version_ok(const char *phrase) {
+static int SEEDTYPE = 0;       /* 0 any(standard+segwit) 1 standard 2 segwit 3 2fa 4 2fa_segwit */
+
+static const char *TYPE_NAMES[] = { "standard+segwit", "standard", "segwit", "2fa", "2fa_segwit" };
+
+/* fraction of random phrases whose version tag matches the requested wallet type */
+static double accept_frac(int t) {
+    return t == 0 ? 17.0 / 4096.0 : (t == 1 ? 1.0 / 256.0 : 1.0 / 4096.0);
+}
+
+/* which wallet type the phrase's version tag says it came from:
+ *   0 = not an Electrum seed, 1 = standard "01", 2 = segwit "100", 3 = 2fa "101", 4 = 2fa_segwit "102" */
+static int seed_type_of_digest(const uint8_t d[64]) {
+    if (d[0] == 0x01) return 1;
+    if (d[0] == 0x10) return 2 + ((d[1] >> 4) & 3);
+    return 0;
+}
+
+static int phrase_seed_type(const char *phrase) {
     char norm[512]; normalize(phrase, norm, sizeof norm);
     hmac512_ctx h; hmac512_init(&h, (const uint8_t *)"Seed version", 12);
     uint8_t d[64]; hmac512_do(&h, (const uint8_t *)norm, strlen(norm), d);
-    return (d[0] == 0x01) || (d[0] == 0x10 && (d[1] >> 4) == 0x00);
+    return seed_type_of_digest(d);
+}
+
+static int electrum_version_ok(const char *phrase) {
+    int t = phrase_seed_type(phrase);
+    if (SEEDTYPE == 0) return (t == 1) || (t == 2);   /* any standard or segwit seed */
+    return t == SEEDTYPE;
 }
 
 /* 32 big-endian bytes <-> 4 little-endian limbs */
@@ -752,7 +775,16 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--target") && i + 1 < argc) target_hex = argv[++i];
         else if (!strcmp(argv[i], "--repeat")) DISTINCT = 0;
         else if (!strcmp(argv[i], "--distinct")) DISTINCT = 1;
-        else { printf("usage: %s [-t threads] [--reset] [--state FILE] [--wordlist FILE] [--repeat|--distinct]\n", argv[0]);
+        else if (!strcmp(argv[i], "--type") && i + 1 < argc) {
+            const char *t = argv[++i];
+            if (!strcmp(t, "any")) SEEDTYPE = 0;
+            else if (!strcmp(t, "standard")) SEEDTYPE = 1;
+            else if (!strcmp(t, "segwit")) SEEDTYPE = 2;
+            else if (!strcmp(t, "2fa")) SEEDTYPE = 3;
+            else if (!strcmp(t, "2fa_segwit")) SEEDTYPE = 4;
+            else { printf("--type takes any|standard|segwit|2fa|2fa_segwit\n"); return 1; }
+        }
+        else { printf("usage: %s [-t threads] [--reset] [--state FILE] [--wordlist FILE] [--repeat|--distinct] [--type any|standard|segwit|2fa|2fa_segwit]\n", argv[0]);
                printf("       %s --verify \"twelve words here\"\n", argv[0]); return 1; }
     }
     if (!load_wordlist(wl)) {
@@ -769,7 +801,8 @@ int main(int argc, char **argv) {
         uint8_t h[20];
         phrase_hash160(verify, h);
         printf("phrase : %s\n", verify);
-        printf("valid  : %s\n", electrum_version_ok(verify) ? "yes (Electrum seed)" : "no");
+        { int t = phrase_seed_type(verify);
+          printf("type   : %s\n", t ? TYPE_NAMES[t] : "not an Electrum seed"); }
         printf("hash160: "); hex(h, 20); printf("\n");
         printf("match  : %s\n", memcmp(h, TARGET, 20) == 0 ? "YES - this is the wallet" : "no");
         return 0;
@@ -804,8 +837,9 @@ int main(int argc, char **argv) {
     printf("%s\n", target_hex ? "" : "  (bc1q9cw623fgvxxkgyn4cy2gqujtc0z7dv2w2v8qq3)");
     printf("threads  : %d\n", threads);
     printf("state    : %s (resuming, %llu guesses so far)\n", STATE_PATH, (unsigned long long)ATTEMPTS);
-    printf("space    : %.4g phrases (%s), %.2g after the 1/241 version check\n",
-           SPACE, DISTINCT ? "no repeated words" : "words may repeat", SPACE / 241.0);
+    printf("space    : %.4g phrases (%s), %.2g reachable seeds after the %s check (1 phrase in %.0f)\n",
+           SPACE, DISTINCT ? "no repeated words" : "words may repeat",
+           SPACE * accept_frac(SEEDTYPE), TYPE_NAMES[SEEDTYPE], 1.0 / accept_frac(SEEDTYPE));
     printf("Ctrl-C to stop; run the same command to resume.\n\n");
 
     THREADS = calloc((size_t)threads, sizeof(*THREADS));
