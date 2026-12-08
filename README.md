@@ -137,7 +137,9 @@ Two stages, because most phrases are not even seeds:
 2. **Full derivation** for the phrases that pass, which is the only real work per guess.
 
 That gives about **520,000 phrases/s on 4 threads** (~620,000 on 8), which is about
-**2,500 full seed tests per second**. Deriving every phrase instead of screening first would only
+**2,500 full seed tests per second**. Narrowing to one wallet type removes most of those derivations:
+`--type segwit` runs at **1.45 M phrases/s** (8 threads, idle machine), about **354 segwit seeds/s**
+against ~120/s in the mixed default. Deriving every phrase instead of screening first would only
 manage ~2,450 phrases/s, and only ~10 of those per second would be valid seeds, so the cheap
 check is worth roughly 200x.
 
