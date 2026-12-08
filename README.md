@@ -70,7 +70,7 @@ Useful extras:
 
 Leave it running overnight: `Ctrl-C` in the morning prints the totals, restart to continue.
 
-### Wallet type: the 1-in-241 filter
+### Wallet type filter
 
 Electrum stores no checksum in a seed. Instead it hashes the phrase with a fixed key and demands the
 digest start with a tag that names the wallet type:
