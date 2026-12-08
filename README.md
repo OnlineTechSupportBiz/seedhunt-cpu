@@ -64,8 +64,26 @@ Useful extras:
 | `--wordlist FILE` | different path to `english.txt` |
 | `--target HEX` | check a different wallet (40 hex chars of its hash160) |
 | `--master N` | fixed sampling seed (reproducible runs, for testing) |
+| `--repeat` | allow the same word twice in one phrase |
+| `--distinct` | require 12 different words (the default) |
 
 Leave it running overnight: `Ctrl-C` in the morning prints the totals, restart to continue.
+
+### Repeated words: on or off
+
+By default the 12 words of a phrase are all different, so `abandon abandon …` never comes up. That
+cuts the search space by 3.2 %, from 2048^12 = 5.44e39 phrases to 2048·2047·…·2037 = 5.27e39, at no
+measurable cost (~550k phrases/s either way; a duplicate turns up in 3.2 % of draws and is redrawn).
+
+It also makes a slice of real seeds unreachable: Electrum encodes entropy as base-2048 digits, so a
+genuine seed can repeat a word —
+
+```
+pattern gallery tiger fragile joy despair poverty despair above giggle wait name
+```
+
+is a valid Electrum seed. A `--distinct` build can never find it; `--repeat` finds it. About 1 seed
+in 31 contains a repeated word, so use `--repeat` unless you know the seed has 12 different words.
 
 The stats updates every 5 seconds.
 
@@ -95,7 +113,8 @@ check is worth roughly 200x.
 
 ## Honest odds
 
-The search space is 2048^12 = 5.44e39 phrases, sampled uniformly.
+The search space is 2048^12 = 5.44e39 phrases sampled uniformly; with the default `--distinct` it is
+2048·2047·…·2037 = 5.27e39, all of it reachable.
 
 | run time | seeds checked | fraction of space |
 |---|---|---|

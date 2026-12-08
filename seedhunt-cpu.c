@@ -548,6 +548,17 @@ static uint64_t rng_next(rng_t *r) {
 typedef struct { uint64_t magic, master, next_block, attempts, found; } state_t;
 static state_t ST;
 static const char *STATE_PATH = "hunt.state";
+static int DISTINCT = 1;       /* 1 = the 12 words of a phrase all differ */
+
+/* phrases this build can produce: 2048^12, or 2048*2047*...*2037 when words must differ */
+static double SPACE;
+
+static double space_phrases(int distinct) {
+    double n = 1.0;
+    for (int i = 0; i < 12; i++) n *= distinct ? (2048.0 - i) : 2048.0;
+    return n;
+}
+
 static volatile int STOP = 0;
 static volatile int FOUND = 0;
 static volatile uint64_t ATTEMPTS = 0;
@@ -617,8 +628,19 @@ static void worker_loop(void) {
             if (STOP || FOUND) break;
             /* 12 words, 11 bits each (2048 = 2^11, uniform) */
             char *p = phrase;
+            uint32_t used[12];
             for (int w = 0; w < 12; w++) {
                 uint32_t idx = (uint32_t)(rng_next(&rng) & 0x7FF);
+                if (DISTINCT) {
+                    /* keep drawing until this word is not already in the phrase */
+                    int dup;
+                    do {
+                        dup = 0;
+                        for (int j = 0; j < w; j++) if (used[j] == idx) { dup = 1; break; }
+                        if (dup) idx = (uint32_t)(rng_next(&rng) & 0x7FF);
+                    } while (dup);
+                }
+                used[w] = idx;
                 size_t L = strlen(WORDS[idx]);
                 if (w) *p++ = ' ';
                 memcpy(p, WORDS[idx], L); p += L;
@@ -728,7 +750,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--verify") && i + 1 < argc) verify = argv[++i];
         else if (!strcmp(argv[i], "--master") && i + 1 < argc) fixed_master = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--target") && i + 1 < argc) target_hex = argv[++i];
-        else { printf("usage: %s [-t threads] [--reset] [--state FILE] [--wordlist FILE]\n", argv[0]);
+        else if (!strcmp(argv[i], "--repeat")) DISTINCT = 0;
+        else if (!strcmp(argv[i], "--distinct")) DISTINCT = 1;
+        else { printf("usage: %s [-t threads] [--reset] [--state FILE] [--wordlist FILE] [--repeat|--distinct]\n", argv[0]);
                printf("       %s --verify \"twelve words here\"\n", argv[0]); return 1; }
     }
     if (!load_wordlist(wl)) {
@@ -773,11 +797,15 @@ int main(int argc, char **argv) {
         BLOCK_NEXT = 0; ATTEMPTS = 0;
     }
 
+    SPACE = space_phrases(DISTINCT);
     printf("seedhunt-cpu - random Electrum 12-word search\n");
-    printf("target   : bc1q9cw623fgvxxkgyn4cy2gqujtc0z7dv2w2v8qq3\n");
+    printf("target   : ");
+    hex(TARGET, 20);
+    printf("%s\n", target_hex ? "" : "  (bc1q9cw623fgvxxkgyn4cy2gqujtc0z7dv2w2v8qq3)");
     printf("threads  : %d\n", threads);
     printf("state    : %s (resuming, %llu guesses so far)\n", STATE_PATH, (unsigned long long)ATTEMPTS);
-    printf("space    : 2048^12 = 5.44e39 combinations\n");
+    printf("space    : %.4g phrases (%s), %.2g after the 1/241 version check\n",
+           SPACE, DISTINCT ? "no repeated words" : "words may repeat", SPACE / 241.0);
     printf("Ctrl-C to stop; run the same command to resume.\n\n");
 
     THREADS = calloc((size_t)threads, sizeof(*THREADS));
@@ -794,7 +822,7 @@ int main(int argc, char **argv) {
         uint64_t a = ATTEMPTS;
         if (t - tlast >= 5.0) {
             double rate = (double)(a - plast) / (t - tlast);
-            double pct = (double)a / 5.4445e37;          /* true percent of the space */
+            double pct = (double)a / (SPACE / 100.0);     /* true percent of the reachable space */
             char ps[64], es[32];
             fmt_pct(pct, ps, sizeof ps);
             fmt_elapsed(t - t0, es, sizeof es);
@@ -818,14 +846,14 @@ int main(int argc, char **argv) {
     state_save();
     double el = now_sec() - t0;
     {
-        double pct = (double)ATTEMPTS / 5.4445e37;
+        double pct = (double)ATTEMPTS / (SPACE / 100.0);
         char ps[64];
         fmt_pct(pct, ps, sizeof ps);
         printf("\n\nstopped after %.0f s, %llu guesses this run (%.0f/s), %llu total\n",
                el, (unsigned long long)(ATTEMPTS - a_start),
                (double)(ATTEMPTS - a_start) / (el > 0 ? el : 1), (unsigned long long)ATTEMPTS);
-        printf("space checked: %s%%  (1 in %.1e)  |  %llu of 2048^12 = 5.44e39 phrases\n",
-               ps, pct > 0 ? 100.0 / pct : 0.0, (unsigned long long)ATTEMPTS);
+        printf("space checked: %s%%  (1 in %.1e)  |  %llu of %.3g phrases\n",
+               ps, pct > 0 ? 100.0 / pct : 0.0, (unsigned long long)ATTEMPTS, SPACE);
     }
     if (FOUND) {
         printf("\n*** FOUND ***\n%s\n", FOUND_PHRASE);
